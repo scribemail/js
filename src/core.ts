@@ -2,7 +2,7 @@
 // and the npm module (src/index.ts). No side effects on import — the DOM/network is only touched
 // when you call createTracker() / captureClickId(), so it is safe to import in SSR/Node.
 
-import { deleteCookie, readCookie, resolveCookieDomain, writeCookie } from "./cookies";
+import { cookiesUsable, deleteCookie, readCookie, resolveCookieDomain, writeCookie } from "./cookies";
 
 export const INGEST_BASE = "https://t.scribe-mail.com";
 export const ENDPOINT_PATH = "/tracking/events";
@@ -178,8 +178,13 @@ export function createTracker(config: TrackerConfig): Tracker {
   const endpoint = (config.endpoint || INGEST_BASE) + ENDPOINT_PATH;
   // The Domain every identity cookie is scoped to. Resolved once (the auto-detect probes a throwaway
   // cookie), and skipped entirely under consent denial so we never touch the cookie jar.
-  const cookieDomain = config.consentDenied ? undefined : resolveCookieDomain(config.cookieDomain);
-  const clickId = config.clickId ?? captureClickId(config.consentDenied, cookieDomain);
+  // (A jar that can't keep the identity turns storage off below, as consent denial does.)
+  let cookieDomain = config.consentDenied ? undefined : resolveCookieDomain(config.cookieDomain);
+  // No cookie that persists (opaque origin, blocked or rejected writes): behave as consent denied,
+  // so no throwaway anonymous id is minted on each page load (BUG-680).
+  const storageOff = config.consentDenied || !cookiesUsable(cookieDomain);
+  if (storageOff) cookieDomain = undefined;
+  const clickId = config.clickId ?? captureClickId(storageOff, cookieDomain);
   const buffer: ScribeEvent[] = [];
   let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -187,9 +192,9 @@ export function createTracker(config: TrackerConfig): Tracker {
   // mutable so reset() can rotate it; `userId`/`traits` are seeded from the cookie so a returning
   // visitor — including one arriving from another subdomain — is identified without re-calling
   // identify().
-  let anonymousId = getAnonymousId(config.consentDenied, cookieDomain);
-  let userId = config.consentDenied ? undefined : readCookie(USER_ID_KEY);
-  let traits: Traits = config.consentDenied ? {} : readStoredTraits();
+  let anonymousId = getAnonymousId(storageOff, cookieDomain);
+  let userId = storageOff ? undefined : readCookie(USER_ID_KEY);
+  let traits: Traits = storageOff ? {} : readStoredTraits();
 
   const flush = (): void => {
     if (buffer.length === 0) return;
@@ -209,7 +214,7 @@ export function createTracker(config: TrackerConfig): Tracker {
   };
 
   const identify = (uid?: string, newTraits?: Traits): void => {
-    if (config.consentDenied) return; // no PII / no durable identity without consent
+    if (storageOff) return; // no PII / no durable identity without consent or without storage
     if (newTraits) {
       traits = { ...traits, ...newTraits };
       writeCookie(TRAITS_KEY, JSON.stringify(traits), cookieDomain);
@@ -235,7 +240,7 @@ export function createTracker(config: TrackerConfig): Tracker {
     traits = {};
     deleteCookie(USER_ID_KEY, cookieDomain);
     deleteCookie(TRAITS_KEY, cookieDomain);
-    if (!config.consentDenied) {
+    if (!storageOff) {
       const fresh = uuid();
       writeCookie(ANON_ID_KEY, fresh, cookieDomain);
       anonymousId = fresh; // subsequent events use the rotated id

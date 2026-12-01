@@ -84,4 +84,34 @@ describe("browser bundle — boot from a <script> tag", () => {
     const signup = events.find((e: { name: string }) => e.name === "signup");
     expect(signup.user_id).toBe("user_99");
   });
+
+  it("boots in an opaque-origin document (document.cookie throws), defines window.scribe and drains the queue (BUG-680)", async () => {
+    const err = () => new DOMException("The document is sandboxed and lacks the 'allow-same-origin' flag.", "SecurityError");
+    Object.defineProperty(document, "cookie", { configurable: true, get() { throw err(); }, set() { throw err(); } });
+    Object.defineProperty(navigator, "sendBeacon", { value: vi.fn().mockReturnValue(false), configurable: true });
+    const fetchMock = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal("fetch", fetchMock);
+    history.replaceState({}, "", "/landing?scribe_click_id=click-abc");
+
+    const script = document.createElement("script");
+    script.setAttribute("data-workspace", "ws-uuid-1");
+    document.head.appendChild(script);
+    Object.defineProperty(document, "currentScript", { value: script, configurable: true });
+    (window as unknown as { scribe: { q: unknown[] } }).scribe = { q: [["track", "signup"]] };
+
+    try {
+      const { boot } = await import("./browser");
+      expect(() => boot()).not.toThrow();
+      const w = window as unknown as { scribe: { track: unknown; flush: () => void } };
+      expect(typeof w.scribe.track).toBe("function");
+      w.scribe.flush();
+    } finally {
+      delete (document as unknown as Record<string, unknown>).cookie;
+    }
+
+    const events = JSON.parse(fetchMock.mock.calls[0][1].body as string).events;
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ name: "signup", click_id: "click-abc" });
+    expect(events[0].anonymous_id).toBeUndefined();
+  });
 });
