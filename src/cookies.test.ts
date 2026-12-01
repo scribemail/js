@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it } from "vitest";
-import { deleteCookie, detectTopDomain, readCookie, resolveCookieDomain, writeCookie } from "./cookies";
+import { cookiesUsable, deleteCookie, detectTopDomain, readCookie, resolveCookieDomain, writeCookie } from "./cookies";
 
 function clearCookies(): void {
   for (const part of document.cookie.split(";")) {
@@ -118,5 +118,26 @@ describe("resolveCookieDomain", () => {
   it("falls back to a host-only cookie on localhost (no detectable top domain)", () => {
     // jsdom runs on http://localhost → no shareable parent domain.
     expect(resolveCookieDomain()).toBeUndefined();
+  });
+});
+
+describe("cookiesUsable — write/read-back probe (BUG-680)", () => {
+  afterEach(() => {
+    delete (document as unknown as Record<string, unknown>).cookie;
+    clearCookies();
+  });
+
+  it("is true on a working jar, leaves no probe cookie and keeps the existing ones", () => {
+    writeCookie("scribe_mail_anonymous_id", "anon-1");
+    expect(cookiesUsable()).toBe(true);
+    expect(document.cookie).not.toContain("__scribe_mail_probe__");
+    expect(readCookie("scribe_mail_anonymous_id")).toBe("anon-1");
+  });
+
+  it("is false and readCookie is undefined when document.cookie throws (opaque origin)", () => {
+    const err = () => new DOMException("sandboxed", "SecurityError");
+    Object.defineProperty(document, "cookie", { configurable: true, get() { throw err(); }, set() { throw err(); } });
+    expect(readCookie("scribe_mail_anonymous_id")).toBeUndefined();
+    expect(cookiesUsable()).toBe(false);
   });
 });

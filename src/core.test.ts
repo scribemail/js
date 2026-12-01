@@ -192,12 +192,20 @@ describe("createTracker — sticky identity", () => {
   });
 
   it("scopes the identity cookies to an explicit cookieDomain", () => {
-    // Record raw Set-Cookie strings; the getter stays empty so the anonymous id is minted (written).
+    // Record raw Set-Cookie strings in a fake jar that keeps what it is given (jsdom on localhost
+    // would refuse Domain=example.com), so the storage probe passes and the anonymous id is minted.
     const writes: string[] = [];
+    const jar = new Map<string, string>();
     Object.defineProperty(document, "cookie", {
       configurable: true,
-      get: () => "",
-      set: (v: string) => void writes.push(String(v)),
+      get: () => [...jar].map(([k, v]) => `${k}=${v}`).join("; "),
+      set: (v: string) => {
+        writes.push(String(v));
+        const [pair] = String(v).split(";");
+        const eq = pair.indexOf("=");
+        if (/Max-Age=0/.test(v)) jar.delete(pair.slice(0, eq));
+        else jar.set(pair.slice(0, eq), pair.slice(eq + 1));
+      },
     });
     try {
       createTracker({ site: "ws-1", cookieDomain: "example.com" });

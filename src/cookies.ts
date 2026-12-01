@@ -6,6 +6,8 @@
 
 // Throwaway cookie used to probe which domain levels the browser accepts (see detectTopDomain).
 const TLD_PROBE_KEY = "__scribe_mail_tld__";
+// Throwaway cookie used to check that the jar keeps what we write (see cookiesUsable).
+const STORAGE_PROBE_KEY = "__scribe_mail_probe__";
 // document.cookie writes are capped to 7 days by Safari ITP regardless of what we request; other
 // browsers honor this, keeping the anonymous id stable across sessions for ~13 months.
 const MAX_AGE_SECONDS = 60 * 60 * 24 * 400;
@@ -22,7 +24,14 @@ function serialize(name: string, value: string, domain: string | undefined, maxA
 export function readCookie(name: string): string | undefined {
   if (typeof document === "undefined") return undefined;
   const target = encodeURIComponent(name);
-  for (const part of document.cookie ? document.cookie.split(";") : []) {
+  let jar: string;
+  try {
+    jar = document.cookie;
+  } catch {
+    // an opaque-origin document (iframe sandbox without allow-same-origin) throws SecurityError
+    return undefined;
+  }
+  for (const part of jar ? jar.split(";") : []) {
     const eq = part.indexOf("=");
     if (eq === -1) continue;
     if (part.slice(0, eq).trim() !== target) continue;
@@ -86,4 +95,16 @@ export function resolveCookieDomain(explicit?: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+// Whether the identity cookies can persist: write a throwaway value on the same Domain the identity
+// uses, read it back, delete it. False when the jar throws (opaque origin), rejects the write, or
+// drops it silently (cookies blocked) — then a minted id would last one page load only.
+export function cookiesUsable(domain?: string): boolean {
+  if (typeof document === "undefined") return false;
+  const token = Math.random().toString(36).slice(2);
+  writeCookie(STORAGE_PROBE_KEY, token, domain);
+  const usable = readCookie(STORAGE_PROBE_KEY) === token;
+  if (usable) deleteCookie(STORAGE_PROBE_KEY, domain);
+  return usable;
 }
