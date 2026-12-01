@@ -125,6 +125,11 @@ With `consent: false` (npm) or `data-consent="denied"` (snippet), the SDK stores
 anonymous id, and `identify()` is a no-op — events are sent fully anonymously. Switch consent on
 once the visitor agrees, and tracking begins from that point.
 
+The SDK behaves the same way when the page can't keep a first-party cookie — a sandboxed iframe
+without `allow-same-origin`, blocked cookies, or a `cookieDomain` the browser refuses: it still
+boots and sends events, with the click id from the landing URL (or `clickId`), but no visitor
+identity.
+
 ## Content Security Policy
 
 If your site uses a Content Security Policy, allowlist the Scribe domains:
